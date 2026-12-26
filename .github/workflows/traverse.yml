@@ -1,0 +1,362 @@
+{
+  "name": "Traverse, practice",
+  "run-name": "Practice: nothing goes out",
+  "on": {
+    "workflow_dispatch": {
+      "inputs": {
+        "practice": {
+          "description": "Practice: everything up to the publish, and no publish.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    }
+  },
+  "permissions": {},
+  "env": {
+    "SIGNER": "bd7e75b11a78263d4ba4171798672842368744a3",
+    "FIRST": "0.1.3",
+    "PUBLIC": "This press put no version out. An earlier one may have: look at the releases page.",
+    "NODE_URL": "https://nodejs.org/dist/v22.23.2/node-v22.23.2-darwin-arm64.tar.gz",
+    "NODE_SHA256": "61130f394c1630d211dd50aecc4353d379480f36d3ac913cd85dbba1aed585c6"
+  },
+  "jobs": {
+    "look": {
+      "runs-on": "macos-15",
+      "if": "github.ref == 'refs/heads/main'",
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      },
+      "concurrency": {
+        "group": "look",
+        "cancel-in-progress": false
+      },
+      "timeout-minutes": 15,
+      "outputs": {
+        "ready": "${{ steps.look.outputs.ready }}",
+        "title": "${{ steps.look.outputs.title }}",
+        "mark": "${{ steps.look.outputs.mark }}",
+        "version": "${{ steps.look.outputs.version }}",
+        "commit": "${{ steps.look.outputs.commit }}",
+        "build_commit": "${{ steps.look.outputs.build_commit }}",
+        "build_run": "${{ steps.look.outputs.build_run }}",
+        "build_attempt": "${{ steps.look.outputs.build_attempt }}",
+        "digest": "${{ steps.look.outputs.digest }}",
+        "accepted": "${{ steps.look.outputs.accepted }}"
+      },
+      "steps": [
+        {
+          "name": "reader",
+          "id": "reader",
+          "uses": "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e",
+          "with": {
+            "client-id": "${{ vars.READER_ID }}",
+            "private-key": "${{ secrets.READER_KEY }}",
+            "owner": "Terrain-AI-Labs",
+            "repositories": "traverse",
+            "permission-contents": "read",
+            "permission-actions": "read"
+          }
+        },
+        {
+          "name": "source",
+          "env": {
+            "READER_TOKEN": "${{ steps.reader.outputs.token }}"
+          },
+          "run": "set -euo pipefail\nstop() { echo \"source: STOPPED: $1. $PUBLIC Next: Open this run and press \\\"Re-run failed jobs\\\".\"; exit 1; }\nh=$(printf 'x-access-token:%s' \"$READER_TOKEN\" | /usr/bin/base64 | tr -d '\\n')\necho \"::add-mask::$h\"\nexport GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader\nexport GIT_CONFIG_VALUE_0=\"Authorization: Basic $h\"\nd=\"$RUNNER_TEMP/src\"\nmkdir -m 0700 \"$d\"\ngit init -q \"$d\" > /dev/null 2>&1 || stop \"no folder for the programs\"\ngit -C \"$d\" fetch -q --depth 1 --no-tags https://github.com/Terrain-AI-Labs/traverse \"$SIGNER\" > /dev/null 2>&1 || stop \"the programs could not be read\"\ngit -C \"$d\" checkout -q --detach FETCH_HEAD > /dev/null 2>&1 || stop \"the programs could not be unpacked\"\n[ \"$(git -C \"$d\" rev-parse HEAD)\" = \"$SIGNER\" ] || stop \"the programs are not the reviewed ones\""
+        },
+        {
+          "name": "node",
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\ncurl -fsSL --proto =https --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 -o node.tgz \"$NODE_URL\"\necho \"$NODE_SHA256  node.tgz\" | shasum -a 256 -c -\nmkdir node\ntar -C node --strip-components=1 -xzf node.tgz\necho \"$RUNNER_TEMP/node/bin\" >> \"$GITHUB_PATH\""
+        },
+        {
+          "name": "look",
+          "id": "look",
+          "env": {
+            "READER_TOKEN": "${{ steps.reader.outputs.token }}",
+            "HERE_TOKEN": "${{ github.token }}",
+            "PRACTICE": "${{ inputs.practice }}"
+          },
+          "run": "node \"$RUNNER_TEMP/src/scripts/one-tap/practice.mjs\" look"
+        },
+        {
+          "name": "mark",
+          "if": "steps.look.outputs.ready == 'yes'",
+          "env": {
+            "MARK": "${{ steps.look.outputs.mark }}"
+          },
+          "run": "printf '%s\\n' \"$MARK\" > \"$RUNNER_TEMP/asked.txt\""
+        },
+        {
+          "name": "asked",
+          "if": "steps.look.outputs.ready == 'yes'",
+          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with": {
+            "name": "${{ steps.look.outputs.mark }}",
+            "path": "${{ runner.temp }}/asked.txt",
+            "if-no-files-found": "error",
+            "retention-days": 90,
+            "overwrite": true
+          }
+        }
+      ]
+    },
+    "sign": {
+      "name": "${{ needs.look.outputs.title }}",
+      "needs": [
+        "look"
+      ],
+      "runs-on": "macos-15",
+      "if": "github.ref == 'refs/heads/main' && needs.look.outputs.ready == 'yes'",
+      "environment": "sign",
+      "permissions": {
+        "contents": "read",
+        "actions": "read"
+      },
+      "timeout-minutes": 90,
+      "outputs": {
+        "input_sha256": "${{ steps.sign.outputs.input_sha256 }}",
+        "final_sha256": "${{ steps.sign.outputs.final_sha256 }}",
+        "hand_sha256": "${{ steps.pack.outputs.hand_sha256 }}"
+      },
+      "steps": [
+        {
+          "name": "reader",
+          "id": "reader",
+          "uses": "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e",
+          "with": {
+            "client-id": "${{ vars.READER_ID }}",
+            "private-key": "${{ secrets.READER_KEY }}",
+            "owner": "Terrain-AI-Labs",
+            "repositories": "traverse",
+            "permission-contents": "read",
+            "permission-actions": "read"
+          }
+        },
+        {
+          "name": "source",
+          "env": {
+            "READER_TOKEN": "${{ steps.reader.outputs.token }}"
+          },
+          "run": "set -euo pipefail\nstop() { echo \"source: STOPPED: $1. $PUBLIC Next: Open this run and press \\\"Re-run failed jobs\\\".\"; exit 1; }\nh=$(printf 'x-access-token:%s' \"$READER_TOKEN\" | /usr/bin/base64 | tr -d '\\n')\necho \"::add-mask::$h\"\nexport GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader\nexport GIT_CONFIG_VALUE_0=\"Authorization: Basic $h\"\nd=\"$RUNNER_TEMP/src\"\nmkdir -m 0700 \"$d\"\ngit init -q \"$d\" > /dev/null 2>&1 || stop \"no folder for the programs\"\ngit -C \"$d\" fetch -q --depth 1 --no-tags https://github.com/Terrain-AI-Labs/traverse \"$SIGNER\" > /dev/null 2>&1 || stop \"the programs could not be read\"\ngit -C \"$d\" checkout -q --detach FETCH_HEAD > /dev/null 2>&1 || stop \"the programs could not be unpacked\"\n[ \"$(git -C \"$d\" rev-parse HEAD)\" = \"$SIGNER\" ] || stop \"the programs are not the reviewed ones\""
+        },
+        {
+          "name": "node",
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\ncurl -fsSL --proto =https --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 -o node.tgz \"$NODE_URL\"\necho \"$NODE_SHA256  node.tgz\" | shasum -a 256 -c -\nmkdir node\ntar -C node --strip-components=1 -xzf node.tgz\necho \"$RUNNER_TEMP/node/bin\" >> \"$GITHUB_PATH\""
+        },
+        {
+          "name": "take",
+          "id": "take",
+          "env": {
+            "READER_TOKEN": "${{ steps.reader.outputs.token }}",
+            "HERE_TOKEN": "${{ github.token }}",
+            "VERSION": "${{ needs.look.outputs.version }}",
+            "COMMIT": "${{ needs.look.outputs.commit }}",
+            "BUILD_COMMIT": "${{ needs.look.outputs.build_commit }}",
+            "BUILD_RUN": "${{ needs.look.outputs.build_run }}",
+            "BUILD_ATTEMPT": "${{ needs.look.outputs.build_attempt }}",
+            "PRACTICE": "${{ inputs.practice }}",
+            "DIGEST": "${{ needs.look.outputs.digest }}",
+            "ACCEPTED": "${{ needs.look.outputs.accepted }}"
+          },
+          "run": "node \"$RUNNER_TEMP/src/scripts/one-tap/practice.mjs\" take"
+        },
+        {
+          "name": "trust the throwaway certificate",
+          "env": {
+            "CSC_LINK": "${{ secrets.CSC_LINK }}",
+            "CSC_KEY_PASSWORD": "${{ secrets.CSC_KEY_PASSWORD }}"
+          },
+          "run": "set -euo pipefail\numask 077; mkdir \"$RUNNER_TEMP/throwaway\"; cd \"$RUNNER_TEMP/throwaway\"\nprintf %s \"$CSC_LINK\" | /usr/bin/base64 -D > c.p12\n/usr/bin/openssl pkcs12 -in c.p12 -clcerts -nokeys -passin env:CSC_KEY_PASSWORD -out c.pem 2>/dev/null\nsudo -n /usr/bin/security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain c.pem || echo \"practice: the certificate could not be trusted here\"\ncd /; rm -rf \"$RUNNER_TEMP/throwaway\""
+        },
+        {
+          "name": "sign",
+          "id": "sign",
+          "env": {
+            "EXPECT_SHA256": "${{ steps.take.outputs.input_sha256 }}",
+            "CSC_LINK": "${{ secrets.CSC_LINK }}",
+            "CSC_KEY_PASSWORD": "${{ secrets.CSC_KEY_PASSWORD }}",
+            "APPLE_API_KEY_BASE64": "${{ secrets.APPLE_API_KEY_BASE64 }}",
+            "APPLE_API_KEY_ID": "${{ secrets.APPLE_API_KEY_ID }}",
+            "APPLE_API_ISSUER": "${{ secrets.APPLE_API_ISSUER }}",
+            "APPLE_SIGNING_IDENTITY": "${{ secrets.APPLE_SIGNING_IDENTITY }}"
+          },
+          "run": "set -euo pipefail\nnode \"$RUNNER_TEMP/src/scripts/one-tap/practice.mjs\" sign > \"$RUNNER_TEMP/sign.out\"\n[ \"$(wc -c < \"$RUNNER_TEMP/sign.out\" | tr -d ' ')\" = 156 ] || { echo 'sign: STOPPED: the output size'; exit 1; }\n{ IFS= read -r a && IFS= read -r b && ! IFS= read -r c && [ -z \"$c\" ]; } < \"$RUNNER_TEMP/sign.out\" || { echo 'sign: STOPPED: the output is not two lines'; exit 1; }\n[[ $a =~ ^input_sha256=[0-9a-f]{64}$ && $b =~ ^final_sha256=[0-9a-f]{64}$ ]] || { echo 'sign: STOPPED: the output shape'; exit 1; }\nprintf '%s\\n%s\\n' \"$a\" \"$b\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "name": "pack",
+          "id": "pack",
+          "env": {
+            "HANDOVER": "${{ secrets.HANDOVER }}"
+          },
+          "run": "set -euo pipefail\numask 077\n[[ $HANDOVER =~ ^[0-9a-f]{64}$ ]] || { echo 'pack: STOPPED: HANDOVER is not 64 hex'; exit 1; }\ncd \"$RUNNER_TEMP\"\nmkdir hand handover\nmv traverse-out/Traverse-signed.zip hand/Traverse-signed.zip\ncp -R src/scripts hand/scripts\nif [ -e page.md ]; then mv page.md hand/page.md; fi\nCOPYFILE_DISABLE=1 tar -C hand -cf - . | /usr/bin/openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:HANDOVER -out handover/traverse.bin\nh=$(shasum -a 256 handover/traverse.bin | cut -d ' ' -f 1)\n[[ $h =~ ^[0-9a-f]{64}$ ]] || { echo 'pack: STOPPED: the sum'; exit 1; }\necho \"hand_sha256=$h\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "name": "upload",
+          "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+          "with": {
+            "name": "handover",
+            "path": "${{ runner.temp }}/handover/traverse.bin",
+            "if-no-files-found": "error",
+            "retention-days": 5,
+            "compression-level": 0,
+            "overwrite": true
+          }
+        },
+        {
+          "name": "cleanup",
+          "if": "always()",
+          "run": "set -u\n/usr/bin/security delete-keychain \"$RUNNER_TEMP/traverse-sign/sign.keychain-db\" 2>/dev/null || true\nrm -rf \"$RUNNER_TEMP/traverse-sign\""
+        },
+        {
+          "name": "stopped",
+          "if": "failure()",
+          "run": "set -eu\n[ ! -e \"$RUNNER_TEMP/traverse-said\" ] || exit 0\nprintf '%s\\n' 'sign: STOPPED. '\"$PUBLIC\"' The log of this step says why. Next: Open this run and press \"Re-run failed jobs\".' >> \"$GITHUB_STEP_SUMMARY\""
+        }
+      ]
+    },
+    "start": {
+      "name": "start",
+      "needs": [
+        "sign"
+      ],
+      "runs-on": "macos-15",
+      "if": "github.ref == 'refs/heads/main'",
+      "permissions": {},
+      "timeout-minutes": 20,
+      "steps": [
+        {
+          "name": "handover",
+          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "with": {
+            "name": "handover",
+            "path": "${{ runner.temp }}/handover"
+          }
+        },
+        {
+          "name": "node",
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\ncurl -fsSL --proto =https --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 -o node.tgz \"$NODE_URL\"\necho \"$NODE_SHA256  node.tgz\" | shasum -a 256 -c -\nmkdir node\ntar -C node --strip-components=1 -xzf node.tgz\necho \"$RUNNER_TEMP/node/bin\" >> \"$GITHUB_PATH\""
+        },
+        {
+          "name": "open",
+          "env": {
+            "HANDOVER": "${{ secrets.HANDOVER }}",
+            "HAND_SHA256": "${{ needs.sign.outputs.hand_sha256 }}"
+          },
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\necho \"$HAND_SHA256  handover/traverse.bin\" | shasum -a 256 -c - > /dev/null 2>&1 || { echo \"open: STOPPED: sum. $PUBLIC Next: Tell an agent at once: the file changed on its way.\" | tee -a \"$GITHUB_STEP_SUMMARY\"; : > traverse-said; exit 1; }\nmkdir -m 0700 open traverse-in\n/usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:HANDOVER -in handover/traverse.bin | tar -C open -xf -\nmv open/Traverse-signed.zip traverse-in/Traverse-signed.zip"
+        },
+        {
+          "name": "start",
+          "id": "start",
+          "env": {
+            "FINAL_SHA256": "${{ needs.sign.outputs.final_sha256 }}"
+          },
+          "run": "set -euo pipefail\nnode \"$RUNNER_TEMP/open/scripts/release-launch-check.mjs\" \"$RUNNER_TEMP/traverse-in\" Traverse-signed.zip"
+        },
+        {
+          "name": "stopped",
+          "if": "failure()",
+          "env": {
+            "STARTED": "${{ steps.start.outcome }}"
+          },
+          "run": "set -eu\n[ ! -e \"$RUNNER_TEMP/traverse-said\" ] || exit 0\ncase \"$STARTED\" in\nfailure) printf '%s\\n' 'start: STOPPED: the signed app did not pass its start check. '\"$PUBLIC\"' Next: Tell an agent. Do not press again.' >> \"$GITHUB_STEP_SUMMARY\" ;;\n*) printf '%s\\n' 'start: STOPPED. '\"$PUBLIC\"' Next: Open this run and press \"Re-run failed jobs\".' >> \"$GITHUB_STEP_SUMMARY\" ;;\nesac"
+        }
+      ]
+    },
+    "rehearse": {
+      "name": "rehearse",
+      "needs": [
+        "look",
+        "sign",
+        "start"
+      ],
+      "runs-on": "macos-15",
+      "if": "github.ref == 'refs/heads/main'",
+      "permissions": {
+        "contents": "write"
+      },
+      "concurrency": {
+        "group": "publish",
+        "cancel-in-progress": false
+      },
+      "timeout-minutes": 45,
+      "steps": [
+        {
+          "name": "handover",
+          "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+          "with": {
+            "name": "handover",
+            "path": "${{ runner.temp }}/handover"
+          }
+        },
+        {
+          "name": "node",
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\ncurl -fsSL --proto =https --tlsv1.2 --retry 3 --retry-all-errors --connect-timeout 30 -o node.tgz \"$NODE_URL\"\necho \"$NODE_SHA256  node.tgz\" | shasum -a 256 -c -\nmkdir node\ntar -C node --strip-components=1 -xzf node.tgz\necho \"$RUNNER_TEMP/node/bin\" >> \"$GITHUB_PATH\""
+        },
+        {
+          "name": "open",
+          "env": {
+            "HANDOVER": "${{ secrets.HANDOVER }}",
+            "HAND_SHA256": "${{ needs.sign.outputs.hand_sha256 }}"
+          },
+          "run": "set -euo pipefail\ncd \"$RUNNER_TEMP\"\necho \"$HAND_SHA256  handover/traverse.bin\" | shasum -a 256 -c - > /dev/null 2>&1 || { echo \"open: STOPPED: sum. $PUBLIC Next: Tell an agent at once: the file changed on its way.\" | tee -a \"$GITHUB_STEP_SUMMARY\"; : > traverse-said; exit 1; }\nmkdir -m 0700 open traverse-in\n/usr/bin/openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:HANDOVER -in handover/traverse.bin | tar -C open -xf -\nmv open/Traverse-signed.zip traverse-in/Traverse-signed.zip"
+        },
+        {
+          "name": "page",
+          "run": "[ -e \"$RUNNER_TEMP/open/page.md\" ] || echo \"A practice.\" > \"$RUNNER_TEMP/open/page.md\""
+        },
+        {
+          "name": "clear",
+          "env": {
+            "RELEASE_VERSION": "${{ needs.look.outputs.version }}",
+            "GITHUB_TOKEN": "${{ github.token }}"
+          },
+          "run": "node \"$RUNNER_TEMP/open/scripts/one-tap/clear-draft.mjs\""
+        },
+        {
+          "name": "draft",
+          "id": "draft",
+          "env": {
+            "RELEASE_VERSION": "${{ needs.look.outputs.version }}",
+            "FINAL_SHA256": "${{ needs.sign.outputs.final_sha256 }}",
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "INPUT_SHA256": "${{ needs.sign.outputs.input_sha256 }}",
+            "SOURCE_SHA": "${{ needs.look.outputs.commit }}",
+            "SOURCE_RUN": "${{ needs.look.outputs.build_run }}",
+            "PAGE_FILE": "${{ runner.temp }}/open/page.md"
+          },
+          "run": "set -euo pipefail\nnode \"$RUNNER_TEMP/open/scripts/release-stage.mjs\" \"$RUNNER_TEMP/traverse-in\" > \"$RUNNER_TEMP/stage.out\"\nid=$(sed -n 's/^stage: PASS draft \\([1-9][0-9]*\\)$/\\1/p' \"$RUNNER_TEMP/stage.out\")\n[[ $id =~ ^[1-9][0-9]{0,15}$ ]] || { echo 'draft: STOPPED: no draft number'; exit 1; }\necho \"id=$id\" >> \"$GITHUB_OUTPUT\""
+        },
+        {
+          "name": "check",
+          "env": {
+            "RELEASE_VERSION": "${{ needs.look.outputs.version }}",
+            "FINAL_SHA256": "${{ needs.sign.outputs.final_sha256 }}",
+            "GITHUB_TOKEN": "${{ github.token }}",
+            "INPUT_SHA256": "${{ needs.sign.outputs.input_sha256 }}",
+            "SOURCE_SHA": "${{ needs.look.outputs.commit }}",
+            "SOURCE_RUN": "${{ needs.look.outputs.build_run }}",
+            "PAGE_FILE": "${{ runner.temp }}/open/page.md",
+            "DRAFT": "${{ steps.draft.outputs.id }}"
+          },
+          "run": "node \"$RUNNER_TEMP/open/scripts/release-publish.mjs\" --check \"$DRAFT\""
+        },
+        {
+          "name": "gone",
+          "env": {
+            "RELEASE_VERSION": "${{ needs.look.outputs.version }}",
+            "GITHUB_TOKEN": "${{ github.token }}"
+          },
+          "run": "node \"$RUNNER_TEMP/open/scripts/one-tap/clear-draft.mjs\"",
+          "if": "always()"
+        },
+        {
+          "name": "stopped",
+          "if": "failure()",
+          "run": "set -eu\n[ ! -e \"$RUNNER_TEMP/traverse-said\" ] || exit 0\necho \"rehearse: STOPPED. $PUBLIC Next: Tell an agent. A private draft may still be on the releases page.\" >> \"$GITHUB_STEP_SUMMARY\""
+        }
+      ]
+    }
+  }
+}
